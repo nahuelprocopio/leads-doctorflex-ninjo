@@ -1,0 +1,48 @@
+name: Leads DoctorFlex a Ninjo
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"   # cada 5 minutos (GitHub a veces se atrasa unos minutos)
+  workflow_dispatch: {}      # boton "Run workflow" para correrlo a mano
+
+concurrency:
+  group: leads
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  enviar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    container: mcr.microsoft.com/playwright/python:v1.49.0-noble
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar dependencias
+        run: pip install -q playwright==1.49.0 requests
+
+      - name: Leer panel y enviar a Ninjo
+        env:
+          PANEL_EMAIL: ${{ secrets.PANEL_EMAIL }}
+          PANEL_PASSWORD: ${{ secrets.PANEL_PASSWORD }}
+          NINJO_TOKEN: ${{ secrets.NINJO_TOKEN }}
+        run: |
+          if [ -z "$PANEL_EMAIL" ] || [ -z "$PANEL_PASSWORD" ] || [ -z "$NINJO_TOKEN" ]; then
+            echo "Faltan cargar los secrets PANEL_EMAIL, PANEL_PASSWORD o NINJO_TOKEN. No se envia nada."
+            exit 0
+          fi
+          python enviar_leads.py
+
+      - name: Guardar leads enviados
+        if: always()
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git config user.name "leads-bot"
+          git config user.email "leads-bot@users.noreply.github.com"
+          if ! git diff --quiet enviados.json; then
+            git add enviados.json
+            git commit -m "Leads enviados a Ninjo"
+            git push
+          fi
