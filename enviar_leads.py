@@ -14,6 +14,8 @@ Modos (variable MODO):
              no toca enviados.json y lo anota en la planilla como PRUEBA
 
 Guarda en enviados.json los numeros de lead ya mandados, para no repetirlos.
+Los logs de GitHub de un repo publico son publicos: nunca se imprimen nombres,
+emails ni telefonos completos.
 """
 
 import json
@@ -130,7 +132,7 @@ def enviar_a_ninjo(leads: list[dict], token: str) -> set[int]:
         json=payload,
         timeout=60,
     )
-    print(f"Ninjo respondio {r.status_code}: {r.text[:500]}")
+    print(f"Ninjo respondio {r.status_code}")  # sin el cuerpo: los logs del repo son publicos
     r.raise_for_status()
 
     try:
@@ -153,9 +155,9 @@ def anotar_en_planilla(leads: list[dict], estado_por_numero: dict[int, str]) -> 
               "enviado_a_ninjo": estado_por_numero.get(l["numero"], "")} for l in leads]
     try:
         r = requests.post(url, json={"filas": filas}, timeout=60)
-        print(f"Planilla: {r.status_code} {r.text[:100]}")
+        print(f"Planilla: {r.status_code}")
     except Exception as e:  # la planilla no debe frenar el envio a Ninjo
-        print(f"No se pudo anotar en la planilla: {e}")
+        print(f"No se pudo anotar en la planilla: {type(e).__name__}")
 
 
 def ahora() -> str:
@@ -177,7 +179,7 @@ def main() -> None:
     if modo == "simulacro":
         for l in sorted(leads, key=lambda l: l["numero"]):
             marca = "ya enviado" if l["numero"] in enviados else "SE ENVIARIA"
-            print(f"  #{l['numero']} {l['full_name']} {l['phone_number']} {l['created_time']} [{marca}]")
+            print(f"  #{l['numero']} tel ...{l['phone_number'][-3:]} {l['created_time'][:16]} [{marca}]")
         print("Simulacro: no se mando nada a Ninjo ni a la planilla.")
         return
 
@@ -186,7 +188,7 @@ def main() -> None:
         lead = next((l for l in leads if l["numero"] == n), None)
         if not lead:
             raise SystemExit(f"No encontre el lead #{n} en la primera pagina del panel.")
-        print(f"Prueba: mando el lead #{n} ({lead['full_name']}, {lead['phone_number']})")
+        print(f"Prueba: mando el lead #{n} (tel ...{lead['phone_number'][-3:]})")
         ok = enviar_a_ninjo([lead], token)
         estado = f"PRUEBA OK {ahora()}" if ok else f"PRUEBA ERROR {ahora()}"
         anotar_en_planilla([lead], {n: estado})
