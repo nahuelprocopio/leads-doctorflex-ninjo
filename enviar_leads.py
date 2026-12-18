@@ -2,9 +2,16 @@
 Lee los leads del panel de DoctorFlex y manda los nuevos al bot de Ninjo.
 
 Variables de entorno (en GitHub van como "secrets"):
-  PANEL_EMAIL      usuario admin del panel creado para esta automatizacion
+  PANEL_EMAIL      usuario admin del panel
   PANEL_PASSWORD   su contrasena
   NINJO_TOKEN      token de la API de Ninjo (solo el valor, sin "Bearer ")
+  SHEET_WEBHOOK    (opcional) URL del Apps Script que escribe en la planilla
+
+Modos (variable MODO):
+  normal     manda a Ninjo todos los leads nuevos y los anota en la planilla
+  simulacro  solo lee el panel y muestra que mandaria; no manda ni anota nada
+  prueba     manda a Ninjo UN lead (NUMERO_PRUEBA) aunque ya se haya enviado;
+             no toca enviados.json y lo anota en la planilla como PRUEBA
 
 Guarda en enviados.json los numeros de lead ya mandados, para no repetirlos.
 """
@@ -15,6 +22,7 @@ import re
 import sys
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import requests
 from playwright.sync_api import sync_playwright
@@ -135,19 +143,61 @@ def enviar_a_ninjo(leads: list[dict], token: str) -> set[int]:
     return {l["numero"] for l in leads if l["id"] in aceptados}
 
 
+# ---------- planilla ----------
+
+def anotar_en_planilla(leads: list[dict], estado_por_numero: dict[int, str]) -> None:
+    url = os.environ.get("SHEET_WEBHOOK", "").strip()
+    if not url or not leads:
+        return
+    filas = [{**{k: v for k, v in l.items() if k != "numero"},
+              "enviado_a_ninjo": estado_por_numero.get(l["numero"], "")} for l in leads]
+    try:
+        r = requests.post(url, json={"filas": filas}, timeout=60)
+        print(f"Planilla: {r.status_code} {r.text[:100]}")
+    except Exception as e:  # la planilla no debe frenar el envio a Ninjo
+        print(f"No se pudo anotar en la planilla: {e}")
+
+
+def ahora() -> str:
+    return datetime.now(ZoneInfo("America/Argentina/Buenos_Aires")).strftime("%d/%m/%Y %H:%M")
+
+
 # ---------- main ----------
 
 def main() -> None:
     email = os.environ["PANEL_EMAIL"]
     password = os.environ["PANEL_PASSWORD"]
     token = os.environ["NINJO_TOKEN"]
+    modo = os.environ.get("MODO", "normal").strip().lower()
 
     enviados = cargar_estado()
     leads = leer_leads(email, password)
+    print(f"Modo: {modo} | leads en el panel: {len(leads)}")
+
+    if modo == "simulacro":
+        for l in sorted(leads, key=lambda l: l["numero"]):
+            marca = "ya enviado" if l["numero"] in enviados else "SE ENVIARIA"
+            print(f"  #{l['numero']} {l['full_name']} {l['phone_number']} {l['created_time']} [{marca}]")
+        print("Simulacro: no se mando nada a Ninjo ni a la planilla.")
+        return
+
+    if modo == "prueba":
+        n = int(os.environ.get("NUMERO_PRUEBA", "5"))
+        lead = next((l for l in leads if l["numero"] == n), None)
+        if not lead:
+            raise SystemExit(f"No encontre el lead #{n} en la primera pagina del panel.")
+        print(f"Prueba: mando el lead #{n} ({lead['full_name']}, {lead['phone_number']})")
+        ok = enviar_a_ninjo([lead], token)
+        estado = f"PRUEBA OK {ahora()}" if ok else f"PRUEBA ERROR {ahora()}"
+        anotar_en_planilla([lead], {n: estado})
+        print(estado)
+        if not ok:
+            sys.exit(1)
+        return
+
     nuevos = sorted((l for l in leads if l["numero"] not in enviados and l["phone_number"]),
                     key=lambda l: l["numero"])
-
-    print(f"Leads en el panel: {len(leads)} | nuevos: {len(nuevos)}")
+    print(f"Nuevos: {len(nuevos)}")
     if not nuevos:
         return
 
@@ -156,6 +206,8 @@ def main() -> None:
         ok = enviar_a_ninjo(lote, token)
         enviados |= ok
         guardar_estado(enviados)
+        anotar_en_planilla(lote, {l["numero"]: (f"OK {ahora()}" if l["numero"] in ok else f"ERROR {ahora()}")
+                                  for l in lote})
         fallidos = [l["numero"] for l in lote if l["numero"] not in ok]
         print(f"Enviados: {sorted(ok)}" + (f" | rechazados: {fallidos}" if fallidos else ""))
         if fallidos:
