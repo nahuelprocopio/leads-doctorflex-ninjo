@@ -106,7 +106,17 @@ def leer_leads(email: str, password: str) -> list[dict]:
         try:
             pag.wait_for_url(re.compile(r"/dashboard"), timeout=30000)
         except Exception:
-            raise SystemExit("No se pudo iniciar sesion en el panel (revisar PANEL_EMAIL / PANEL_PASSWORD).")
+            # Solo se muestra el mensaje del panel (ej. "credenciales invalidas") y la ruta, sin datos personales.
+            aviso = ""
+            try:
+                aviso = pag.locator(".text-red-600").first.inner_text(timeout=2000).strip()[:150]
+            except Exception:
+                pass
+            ruta = re.sub(r"\?.*", "", pag.url.replace(PANEL, ""))
+            raise SystemExit(
+                "No se pudo iniciar sesion en el panel (revisar PANEL_EMAIL / PANEL_PASSWORD). "
+                f"Pagina: {ruta or '/'} | Mensaje del panel: {aviso or '(ninguno)'}"
+            )
 
         pag.goto(f"{PANEL}/dashboard/leads", wait_until="networkidle")
         pag.wait_for_selector("table tbody tr", timeout=30000)
